@@ -101,8 +101,9 @@ class BoardPainter extends CustomPainter {
     }
   }
 
-  /// One text label, centered in [rect].
-  void _paintLabel(Canvas canvas, String text, Rect rect, double fontSize, Color color) {
+  /// One text label in [rect]: centered, or pushed to a corner by [align].
+  void _paintLabel(Canvas canvas, String text, Rect rect, double fontSize, Color color,
+      {Alignment align = Alignment.center}) {
     final tp = TextPainter(
       text: TextSpan(
         text: text,
@@ -115,41 +116,40 @@ class BoardPainter extends CustomPainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    tp.paint(canvas, rect.center - Offset(tp.width / 2, tp.height / 2));
+    final free = Offset(rect.width - tp.width, rect.height - tp.height);
+    tp.paint(canvas, rect.topLeft + Offset(free.dx * (align.x + 1) / 2, free.dy * (align.y + 1) / 2));
   }
 
   Color _coordColor(bool onLight) => onLight
       ? const Color(0x9E1E143C) // dark ink on light squares
       : const Color(0xB8FFFDF6); // cream on dark squares
 
-  /// Rank labels down the left squares, file labels along the bottom ones —
-  /// each colored against the parity of the square it sits on (board-local
-  /// coordinates; call inside the translated board pass).
+  /// Rank labels in the top-left corner of the left squares, file labels in
+  /// the bottom-right corner of the bottom ones (as on Lichess, clear of the
+  /// piece) — each colored against the parity of the square it sits on
+  /// (board-local coordinates; call inside the translated board pass).
   void _paintInsideCoordinates(Canvas canvas, Size board) {
     final n = geometry.size;
     final cell = board.width / n;
-    final font = (cell * 0.32).clamp(8.0, 15.0);
+    final font = (cell * 0.22).clamp(7.0, 14.0);
+    final pad = cell * 0.06;
     for (var row = 0; row < n; row++) {
       final rank = config.flip ? row + 1 : n - row;
       final file = config.flip ? n - 1 : 0;
-      final rect = Rect.fromLTWH(0, row * cell, cell * 0.5, cell * 0.5);
-      _paintLabel(canvas, '$rank', rect, font, _coordColor(isLightSquare(file, rank - 1)));
+      final rect = Rect.fromLTWH(pad, row * cell + pad, cell / 2, cell / 2);
+      _paintLabel(canvas, '$rank', rect, font, _coordColor(isLightSquare(file, rank - 1)), align: Alignment.topLeft);
     }
     for (var column = 0; column < n; column++) {
       final file = config.flip ? n - 1 - column : column;
       final rank1 = config.flip ? n : 1;
-      final rect = Rect.fromLTWH(
-        column * cell + cell * 0.5,
-        board.height - cell * 0.5,
-        cell * 0.5,
-        cell * 0.5,
-      );
+      final rect = Rect.fromLTWH(column * cell + cell / 2 - pad, board.height - cell / 2 - pad, cell / 2, cell / 2);
       _paintLabel(
         canvas,
         String.fromCharCode(97 + file),
         rect,
         font,
         _coordColor(isLightSquare(file, rank1 - 1)),
+        align: Alignment.bottomRight,
       );
     }
   }
