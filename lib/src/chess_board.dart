@@ -4,6 +4,12 @@
 /// The host passes the pieces, which squares may move and where to
 /// ([ChessBoard.dests], [ChessBoard.premoveDests]); the board reports what
 /// the user asked for ([ChessBoard.onMove]). Rules stay in the host.
+///
+/// Drops (crazyhouse): the host keeps the pockets. A pocket piece tapped
+/// becomes [ChessBoard.pieceInHand] and a tap on one of its
+/// [ChessBoard.dropDests] drops it; a pocket piece dragged
+/// (`Draggable<Piece>` with [pointerDragAnchorStrategy]) drops on the
+/// square under the finger. Either way [ChessBoard.onDrop] reports it.
 library;
 
 import 'dart:math' as math;
@@ -57,6 +63,11 @@ class ChessBoard extends StatefulWidget {
     this.onMove,
     this.onPremoveCancel,
     this.onSquareTouched,
+    this.dropDests = const {},
+    this.premoveDropDests = const {},
+    this.pieceInHand,
+    this.onDrop,
+    this.onHandCancel,
     this.editing,
     this.lastMove,
     this.check,
@@ -115,6 +126,25 @@ class ChessBoard extends StatefulWidget {
 
   /// Every square a primary pointer goes down on (also on fixed boards).
   final void Function(String square)? onSquareTouched;
+
+  /// Roles that may be dropped now → the squares they may land on (only
+  /// empty squares count). Leave out a role the hand doesn't hold.
+  final Map<String, Set<String>> dropDests;
+
+  /// Roles that may be predropped → where (shown in the premove colour;
+  /// the drop comes back with [BoardDrop.premove] set).
+  final Map<String, Set<String>> premoveDropDests;
+
+  /// The pocket piece the user picked (tap): its drop squares show, and a
+  /// tap on one drops it. The board never clears it: it calls
+  /// [onHandCancel], and the host sets it back to null.
+  final Piece? pieceInHand;
+
+  final void Function(BoardDrop drop)? onDrop;
+
+  /// The user let go of [pieceInHand]: a tap on a square it can't drop on,
+  /// or on one of their pieces (which is then selected).
+  final VoidCallback? onHandCancel;
 
   /// Set-up mode: replaces moving by [dests].
   final BoardEditing? editing;
@@ -228,6 +258,9 @@ class ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateMi
   _Draw? _draw;
   OverlayEntry? _feedback;
 
+  /// A pocket piece dragged over the board (the host's `Draggable`).
+  ({Piece piece, String? target})? _handDrag;
+
   /// A move just dropped by drag: the piece is already where it lands, so
   /// the new position doesn't slide it there again.
   ({String from, String to})? _lastDrop;
@@ -249,6 +282,9 @@ class ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateMi
 
   /// The shape being drawn, if any.
   Shape? get liveShape => _draw?.shape();
+
+  /// The pocket piece dragged over the board and the square under it.
+  ({Piece piece, String? target})? get handDrag => _handDrag;
 
   BoardGeometry get _geometry => BoardGeometry(widget.dimension);
 
@@ -310,6 +346,7 @@ class ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateMi
       // what the gesture was about no longer holds: start clean
       _resetGestures();
       _selected = null;
+      _handDrag = null;
     } else {
       // keep a gesture or a selection that still makes sense (a clock
       // rebuilding the board every 100 ms must not drop them)
@@ -327,6 +364,8 @@ class ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateMi
       }
     }
     if (!widget.drawing.enabled) _draw = null;
+    // a piece taken in hand replaces the board selection
+    if (widget.pieceInHand != null && widget.pieceInHand != old.pieceInHand) _selected = null;
 
     if (!_samePieces(old.pieces, widget.pieces)) {
       _animate(old.pieces, widget.pieces);
@@ -494,6 +533,15 @@ class ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateMi
   /// A primary press on [square]: select, move, or cancel. Returns whether
   /// the board claims the pointer.
   bool _pressSquare(_Press press, String square) {
+    final hand = widget.pieceInHand;
+    if (hand != null) {
+      if (_tryDrop(hand, square, dragged: false)) return true;
+      widget.onHandCancel?.call();
+      if (!_selectable(square)) return false;
+      _select(square);
+      press.dragFrom = square;
+      return true;
+    }
     final selected = _selected;
     final premove = widget.premove;
     var claim = false;
@@ -539,6 +587,57 @@ class ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateMi
       return true;
     }
     return false;
+  }
+
+  bool _tryDrop(Piece piece, String to, {required bool dragged}) {
+    if (widget.pieces[to] != null) return false;
+    if (widget.dropDests[piece.role]?.contains(to) ?? false) {
+      widget.onDrop?.call(BoardDrop(piece: piece, to: to, dragged: dragged));
+      return true;
+    }
+    if (widget.premoveDropDests[piece.role]?.contains(to) ?? false) {
+      widget.onDrop?.call(BoardDrop(piece: piece, to: to, premove: true, dragged: dragged));
+      return true;
+    }
+    return false;
+  }
+
+  bool _droppable(Piece piece) =>
+      widget.interactive &&
+      widget.editing == null &&
+      widget.promotion == null &&
+      (widget.dropDests.containsKey(piece.role) || widget.premoveDropDests.containsKey(piece.role));
+
+  // ── pocket pieces dragged in ──────────────────────────────────────────────
+
+  /// The square under a dragged pocket piece: its `Draggable` anchors the
+  /// drag at the pointer, so the offset is the finger.
+  String? _squareAtGlobal(Offset global) => _squareAt(_globalToLocal(global));
+
+  bool _handWillAccept(DragTargetDetails<Piece> details) => mounted && _droppable(details.data);
+
+  void _handMove(DragTargetDetails<Piece> details) {
+    if (!_droppable(details.data)) return;
+    final target = _squareAtGlobal(details.offset);
+    final now = _handDrag;
+    if (now != null && now.piece == details.data && now.target == target) return;
+    setState(() {
+      _selected = null;
+      _handDrag = (piece: details.data, target: target);
+    });
+  }
+
+  void _handLeave(Piece? _) {
+    if (_handDrag == null) return;
+    setState(() => _handDrag = null);
+  }
+
+  void _handAccept(DragTargetDetails<Piece> details) {
+    final square = _squareAtGlobal(details.offset);
+    setState(() => _handDrag = null);
+    if (square != null && _tryDrop(details.data, square, dragged: true)) return;
+    widget.onHandCancel?.call();
+    if (widget.premove != null) widget.onPremoveCancel?.call();
   }
 
   void _select(String? square) {
@@ -820,7 +919,13 @@ class ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateMi
                       ),
                     }
                   : const {},
-              child: _layers(context),
+              child: DragTarget<Piece>(
+                onWillAcceptWithDetails: _handWillAccept,
+                onMove: _handMove,
+                onLeave: _handLeave,
+                onAcceptWithDetails: _handAccept,
+                builder: (context, _, __) => _layers(context),
+              ),
             ),
           ),
         ),
@@ -837,6 +942,7 @@ class ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateMi
     final drag = _drag;
     final promotion = widget.promotion;
     final draw = _draw;
+    final hand = _handDrag?.piece ?? (selected == null ? widget.pieceInHand : null);
 
     return Stack(
       clipBehavior: Clip.none,
@@ -862,13 +968,19 @@ class ChessBoardState extends State<ChessBoard> with SingleTickerProviderStateMi
               selected: selected,
               highlights: widget.highlights,
               premove: widget.premove,
-              dests: !widget.showDests || selected == null
+              dests: !widget.showDests
                   ? const {}
-                  : (widget.dests[selected] ?? widget.premoveDests[selected] ?? const {}),
-              premoveDests: selected != null && !widget.dests.containsKey(selected),
+                  : selected != null
+                      ? (widget.dests[selected] ?? widget.premoveDests[selected] ?? const {})
+                      : hand != null
+                          ? (widget.dropDests[hand.role] ?? widget.premoveDropDests[hand.role] ?? const {})
+                          : const {},
+              premoveDests: selected != null
+                  ? !widget.dests.containsKey(selected)
+                  : hand != null && !widget.dropDests.containsKey(hand.role),
               pieces: widget.pieces,
-              dragTarget: drag?.target,
-              dragTargetCircle: drag != null && !drag.mouse,
+              dragTarget: drag?.target ?? _handDrag?.target,
+              dragTargetCircle: drag != null ? !drag.mouse : _handDrag != null,
             ),
           ),
         ),

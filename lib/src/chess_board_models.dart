@@ -40,6 +40,41 @@ class BoardMove {
   String toString() => 'BoardMove($from$to${premove ? ' premove' : ''}${dragged ? ' dragged' : ''})';
 }
 
+/// A piece the user asked to drop from a hand (a crazyhouse pocket) onto
+/// an empty square. The board never checks rules, the host does.
+@immutable
+class BoardDrop {
+  const BoardDrop({
+    required this.piece,
+    required this.to,
+    this.premove = false,
+    this.dragged = false,
+  });
+
+  final Piece piece;
+  final String to;
+
+  /// Made from the host's `premoveDropDests` (not the side to move yet).
+  final bool premove;
+
+  /// Dragged from the hand (false: the piece was in hand, then a tap).
+  final bool dragged;
+
+  @override
+  bool operator ==(Object other) =>
+      other is BoardDrop &&
+      other.piece == piece &&
+      other.to == to &&
+      other.premove == premove &&
+      other.dragged == dragged;
+
+  @override
+  int get hashCode => Object.hash(piece, to, premove, dragged);
+
+  @override
+  String toString() => 'BoardDrop(${piece.kind}@$to${premove ? ' premove' : ''}${dragged ? ' dragged' : ''})';
+}
+
 /// A small numbered or lettered badge in the top-right corner of a square
 /// (e.g. the order of queued premoves).
 @immutable

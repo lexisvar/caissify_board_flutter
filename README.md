@@ -77,6 +77,14 @@ Moving: tap a piece, then a destination; or drag it. Touch handling:
   finger is highlighted and is the drop square.
 - Drawing: right-button drag (mouse), or a finger held on an empty square
   while a second finger draws (touch).
+- **Drops** (crazyhouse pockets): the host keeps the pockets and passes
+  `dropDests` (role → empty squares it may land on; `premoveDropDests` for
+  predrops). A pocket piece the user tapped is `pieceInHand`: its squares
+  show and a tap on one drops it; a tap elsewhere calls `onHandCancel`
+  (an own piece tapped is selected instead). Pocket pieces can also be
+  dragged in: make them `Draggable<Piece>` with `pointerDragAnchorStrategy`;
+  the square under the finger is highlighted along with the role's
+  squares. Either way the board reports a `BoardDrop` to `onDrop`.
 
 ## Usage
 

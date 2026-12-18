@@ -589,4 +589,142 @@ void main() {
     expect(squareAtOffset(const Offset(5, 5), size: _size, coordinates: CoordinatesMode.outside), isNull);
     expect(squareAtOffset(const Offset(399, 399), size: _size), 'h1');
   });
+
+  group('drops (pockets)', () {
+    Set<String> empties(Map<String, Piece> pieces) => {
+          for (var f = 0; f < 8; f++)
+            for (var r = 1; r <= 8; r++)
+              if (pieces['${String.fromCharCode(97 + f)}$r'] == null) '${String.fromCharCode(97 + f)}$r',
+        };
+
+    Widget host({
+      required Piece? inHand,
+      required List<BoardDrop> drops,
+      required List<String> log,
+      bool premove = false,
+    }) {
+      final pieces = {'e2': _wp, 'g1': _wn};
+      final dests = {'knight': empties(pieces)..remove('h8')};
+      return MaterialApp(
+        home: Scaffold(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ChessBoard(
+                size: _size,
+                pieces: pieces,
+                dests: premove ? const {} : {'g1': empties(pieces)},
+                dropDests: premove ? const {} : dests,
+                premoveDropDests: premove ? dests : const {},
+                pieceInHand: inHand,
+                onDrop: drops.add,
+                onHandCancel: () => log.add('cancel'),
+                animate: false,
+              ),
+              Draggable<Piece>(
+                data: _wn,
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: const SizedBox.square(dimension: 40),
+                child: const SizedBox.square(
+                    key: ValueKey('pocket-knight'), dimension: 40, child: ColoredBox(color: Colors.grey)),
+              ),
+              Draggable<Piece>(
+                data: _wq,
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: const SizedBox.square(dimension: 40),
+                child: const SizedBox.square(
+                    key: ValueKey('pocket-queen'), dimension: 40, child: ColoredBox(color: Colors.grey)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    testWidgets('a piece in hand drops with a tap on one of its squares', (tester) async {
+      final drops = <BoardDrop>[];
+      final log = <String>[];
+      await tester.pumpWidget(host(inHand: _wn, drops: drops, log: log));
+      await _tap(tester, 'e4');
+      expect(drops, [const BoardDrop(piece: _wn, to: 'e4')]);
+      expect(log, isEmpty);
+    });
+
+    testWidgets('a tap elsewhere lets go of the hand; an own piece is selected instead', (tester) async {
+      final drops = <BoardDrop>[];
+      final log = <String>[];
+      await tester.pumpWidget(host(inHand: _wn, drops: drops, log: log));
+      await _tap(tester, 'h8'); // not a drop square
+      await _tap(tester, 'e2'); // occupied
+      expect(drops, isEmpty);
+      expect(log, ['cancel', 'cancel']);
+      await _tap(tester, 'g1');
+      expect(log.length, 3);
+      expect(_board(tester).selected, 'g1');
+    });
+
+    testWidgets('taking a piece in hand drops the board selection', (tester) async {
+      final drops = <BoardDrop>[];
+      final log = <String>[];
+      await tester.pumpWidget(host(inHand: null, drops: drops, log: log));
+      await _tap(tester, 'g1');
+      expect(_board(tester).selected, 'g1');
+      await tester.pumpWidget(host(inHand: _wn, drops: drops, log: log));
+      expect(_board(tester).selected, isNull);
+    });
+
+    testWidgets('a pocket piece dragged onto a square drops there', (tester) async {
+      final drops = <BoardDrop>[];
+      final log = <String>[];
+      await tester.pumpWidget(host(inHand: null, drops: drops, log: log));
+      final gesture = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('pocket-knight'))));
+      await gesture.moveTo(_center(tester, 'd5') + const Offset(0, 30));
+      await tester.pump();
+      await gesture.moveTo(_center(tester, 'd5'));
+      await tester.pump();
+      expect(_board(tester).handDrag?.target, 'd5');
+      await gesture.up();
+      await tester.pump();
+      expect(drops, [const BoardDrop(piece: _wn, to: 'd5', dragged: true)]);
+      expect(_board(tester).handDrag, isNull);
+    });
+
+    testWidgets('a dragged pocket piece on a wrong square or a role without squares drops nothing', (tester) async {
+      final drops = <BoardDrop>[];
+      final log = <String>[];
+      await tester.pumpWidget(host(inHand: null, drops: drops, log: log));
+      var gesture = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('pocket-knight'))));
+      await gesture.moveTo(_center(tester, 'e2'));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      expect(drops, isEmpty);
+      expect(log, ['cancel']);
+
+      gesture = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('pocket-queen'))));
+      await gesture.moveTo(_center(tester, 'd5'));
+      await tester.pump();
+      expect(_board(tester).handDrag, isNull); // the queen isn't in dropDests
+      await gesture.up();
+      await tester.pump();
+      expect(drops, isEmpty);
+    });
+
+    testWidgets('predrops come back as premoves, by tap and by drag', (tester) async {
+      final drops = <BoardDrop>[];
+      final log = <String>[];
+      await tester.pumpWidget(host(inHand: _wn, drops: drops, log: log, premove: true));
+      await _tap(tester, 'c3');
+      await tester.pumpWidget(host(inHand: null, drops: drops, log: log, premove: true));
+      final gesture = await tester.startGesture(tester.getCenter(find.byKey(const ValueKey('pocket-knight'))));
+      await gesture.moveTo(_center(tester, 'f3'));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      expect(drops, [
+        const BoardDrop(piece: _wn, to: 'c3', premove: true),
+        const BoardDrop(piece: _wn, to: 'f3', premove: true, dragged: true),
+      ]);
+    });
+  });
 }
